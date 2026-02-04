@@ -31,7 +31,7 @@ class ObjAction:
             error=error,
             data=data,
             stat=stat,
-            user_=self.session['user_'] if self.session is not None else None
+            user_=self.session.get('user_') if self.session is not None else None
         )
         _action.add_stat(await self.storage.update(obj.db, 'action', data, create=True))
 
