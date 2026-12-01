@@ -43,10 +43,12 @@ class User(Obj):
             except KeyError:
                 session['user'] = None
         else:
-            self.data = {
-                'title': data.pop('title', data['id']),
-                'auth': [data]
-            }
+            title = data.pop('title', None)
+            if self.obj_id: # пользователь уже есть.
+                _action.add_stat(await self.push('auth', data))
+            else:
+                self.data['title'] = title
+                self.data['auth'] = [data]
             res = _action.add_stat(await self.update())
             return res
 

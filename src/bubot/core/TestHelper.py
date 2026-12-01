@@ -2,6 +2,8 @@ import asyncio
 import inspect
 from os import path
 
+from bubot_helpers.ExtException import ExtException
+
 
 async def wait_run_device(device):
     device.task = device.loop.create_task(device.main())
@@ -9,6 +11,7 @@ async def wait_run_device(device):
     while device.get_param('/oic/mnt', 'currentMachineState') != 'idle':
         try:
             device.task.result()
+            raise Exception(device.get_param('/oic/mnt', 'message'))
         except asyncio.InvalidStateError:
             pass
         except Exception as err:
