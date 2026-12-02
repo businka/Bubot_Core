@@ -1,6 +1,6 @@
 import os
 import sqlite3
-from bubot_helpers.ExtException import ExtException, ExtTimeoutError, KeyNotFound
+from bubot_helpers.ExtException import ExtException, ExtTimeoutError, KeyNotFound, ExtNotImplemented
 import json
 from typing import Any, Dict, Union, List
 
@@ -74,7 +74,10 @@ class SqlLite:
                 with sqlite3.connect(self.get_db_path(db), timeout=10) as conn:
                     cursor = conn.cursor()
                     cursor.execute(f"PRAGMA table_info({table})")
-                    columns = [row[1] for row in cursor.fetchall()]
+                    rows = cursor.fetchall()
+                    if not rows:
+                        raise ExtNotImplemented(message='Таблица БД отсутсвует', detail=table)
+                    columns = [row[1] for row in rows]
                     self._schema_cache[cache_key] = columns
                     return columns
             except sqlite3.Error:
@@ -110,12 +113,16 @@ class SqlLite:
             placeholders_str = ', '.join(['?'] * len(all_fields))
             conflict_columns = ', '.join(filter_dict.keys())
             update_parts = [f"{field} = excluded.{field}" for field in regular_data.keys() if field != '_id']
+            if update_parts:
+                conflict_clause = f"DO UPDATE SET {', '.join(update_parts)}"
+            else:
+                conflict_clause = "DO NOTHING"
 
             sql = f"""
                 INSERT INTO {table} ({columns_str})
                 VALUES ({placeholders_str})
                 ON CONFLICT ({conflict_columns})
-                DO UPDATE SET {', '.join(update_parts) if update_parts else 'NOTHING'};
+                {conflict_clause};
             """
 
             # Подготавливаем параметры
@@ -148,7 +155,7 @@ class SqlLite:
                 link_table = f"{table}{link_field}"
                 nested_field = None
 
-            parent_key = f"{table}_"  # Например: Integration_
+            parent_key = f"{table}Id"  # Например: Integration_
 
             # Получаем колонки связанной таблицы
             cursor.execute(f"PRAGMA table_info({link_table})")
@@ -252,15 +259,15 @@ class SqlLite:
                 detail=f"Error updating {table} in {db}: {str(e)}"
             )
 
-    async def find_one(self, db, table, filter, *, projection=None):
-        res = await self.list(db, table, filter=filter, projection=projection, limit=1, skip=0)
+    async def find_one(self, db, table, filter, *, projection=None, order=None):
+        res = await self.list(db, table, filter=filter, projection=projection, limit=1, skip=0, order=order)
         return res[0] if res else None
 
     # async def delete_one(self, db, table, filter):
     #     return await self.client[db][table].delete_one(filter)
     #
-    # async def delete_many(self, db, table, filter):
-    #     return await self.client[db][table].delete_many(filter)
+    # async def delete_bulk(self, db, table, filter):
+    #     return await self.client[db][table].delete_bulk(filter)
     #
     # async def count(self, db, table, **kwargs):
     #     return await self.client[db][table].count_documents(
@@ -269,7 +276,7 @@ class SqlLite:
 
     def get_db_path(self, name, create=True):
         if not name:
-            raise KeyNotFound(message='Db not defined')
+            raise KeyNotFound(message='Database not defined', detail=name)
         try:
             return self.clients[name]
         except KeyError:
@@ -310,6 +317,11 @@ class SqlLite:
 
             # Получаем схему таблицы для проверки существования полей
             table_columns = await self._get_table_columns(db, table)
+            if not table_columns:
+                raise ExtException(
+                    message='SQL Lite error',
+                    detail=f"not columns in db {db} table {table}"
+                )
 
             # Разделяем projection на поля основной таблицы и связанных
             main_projection = {}
@@ -413,7 +425,8 @@ class SqlLite:
                 result = rows
 
             return result
-
+        except ExtException as err:
+            raise err
         except Exception as err:
             raise ExtException(
                 parent=err,
@@ -554,7 +567,7 @@ class SqlLite:
             for dot_field, value in link_filters.items():
                 array_field, nested_field = dot_field.split('.', 1)
                 link_table = f"{table}{array_field}"
-                link_column = f"{table}_"
+                link_column = f"{table}Id"
 
                 if isinstance(value, dict):
                     if "$in" in value:
@@ -685,8 +698,8 @@ class SqlLite:
             return _query
         res = []
         for elem in _order:
-            direction = 'ASC' if _order[elem] > 0 else 'DESC'
-            res.append(f"{elem} {direction}")
+            direction = 'ASC' if elem[1] > 0 else 'DESC'
+            res.append(f"{elem[0]} {direction}")
         return f"{_query} ORDER BY {', '.join(res)}"
 
     def _build_where_clause(self, filter_dict):
@@ -717,7 +730,7 @@ class SqlLite:
             return {}
 
         link_table = f"{table}{link_field}"
-        parent_key = f"{table}_"
+        parent_key = f"{table}Id"
 
         # Проверяем существование таблицы
         if not await self._table_exists(db, link_table):
@@ -769,6 +782,142 @@ class SqlLite:
 
     async def close(self):
         return
+
+    async def delete_one(self, db, table, filter):
+        """
+        Удаление одной записи из таблицы.
+
+        Args:
+            db: имя базы данных
+            table: имя таблицы
+            filter: словарь фильтрации в стиле MongoDB
+
+        Returns:
+            dict: {"deleted_count": 1 или 0}
+        """
+        result = await self.delete_bulk(db, table, filter)
+        return {"deleted_count": min(result["deleted_count"], 1)}
+
+    async def delete_bulk(self, db, table, filter=None):
+        """
+        Удаление множества записей из таблицы с поддержкой фильтрации.
+
+        Поддерживает:
+        - Обычные фильтры (поля, операторы $in, $ne, $gt, $lt и т.д.)
+        - Связанные таблицы (точечная нотация)
+        - Полнотекстовый поиск (Search)
+
+        Args:
+            db: имя базы данных
+            table: имя таблицы
+            filter: словарь фильтрации в стиле MongoDB
+
+        Returns:
+            dict: {"deleted_count": количество удаленных записей}
+
+        Примеры:
+            # Удалить все записи
+            await db.delete_bulk("mydb", "users", {})
+
+            # Удалить по условию
+            await db.delete_bulk("mydb", "users", {"age": {"$gt": 30}})
+
+            # Удалить с поиском по связанной таблице
+            await db.delete_bulk("mydb", "users", {"roles.name": "admin"})
+
+            # Удалить с полнотекстовым поиском
+            await db.delete_bulk("mydb", "users", {"Search": "john"})
+        """
+        try:
+            filter_dict = filter or {}
+
+            # Шаг 1: Находим ID записей, которые будем удалять
+            # Используем существующий метод list для получения записей с фильтрацией
+            records_to_delete = await self.list(
+                db,
+                table,
+                filter=filter_dict,
+                projection={"_id": True}  # Нам нужны только ID
+            )
+
+            if not records_to_delete:
+                return {"deleted_count": 0}
+
+            # Извлекаем ID записей
+            ids_to_delete = [record["_id"] for record in records_to_delete]
+
+            # Шаг 2: Удаляем связанные записи (если есть)
+            await self._delete_linked_records(db, table, ids_to_delete)
+
+            # Шаг 3: Удаляем основные записи
+            with sqlite3.connect(
+                    self.get_db_path(db),
+                    timeout=10
+            ) as conn:
+                cursor = conn.cursor()
+
+                # Формируем запрос на удаление
+                placeholders = ','.join(['?'] * len(ids_to_delete))
+                delete_query = f"DELETE FROM {table} WHERE _id IN ({placeholders})"
+
+                cursor.execute(delete_query, ids_to_delete)
+                conn.commit()
+
+                deleted_count = cursor.rowcount
+
+            return {"deleted_count": deleted_count}
+
+        except Exception as err:
+            raise ExtException(
+                parent=err,
+                message='SQLite delete_bulk error',
+                detail=f"Error deleting from {table} in {db}: {str(err)}"
+            )
+
+    async def _delete_linked_records(self, db, table, parent_ids):
+        """
+        Удаляет связанные записи для указанных родительских ID.
+        """
+        if not parent_ids:
+            return
+
+        try:
+            with sqlite3.connect(
+                    self.get_db_path(db),
+                    timeout=10
+            ) as conn:
+                cursor = conn.cursor()
+
+                # Получаем список всех таблиц в базе данных
+                cursor.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE ?",
+                    (f"{table}%",)
+                )
+                all_tables = cursor.fetchall()
+
+                # Для каждой связанной таблицы
+                for (linked_table_name,) in all_tables:
+                    # Проверяем, является ли таблица связанной
+                    # Связанные таблицы имеют имя: table + поле
+                    if linked_table_name == table or linked_table_name == f"{table}_fts":
+                        continue  # Пропускаем основную и FTS таблицы
+
+                    # Проверяем наличие поля связи
+                    cursor.execute(f"PRAGMA table_info({linked_table_name})")
+                    columns = [col[1] for col in cursor.fetchall()]
+
+                    parent_key = f"{table}Id"
+                    if parent_key in columns:
+                        # Удаляем все связанные записи для указанных parent_ids
+                        placeholders = ','.join(['?'] * len(parent_ids))
+                        delete_query = f"DELETE FROM {linked_table_name} WHERE {parent_key} IN ({placeholders})"
+                        cursor.execute(delete_query, parent_ids)
+
+                conn.commit()
+
+        except sqlite3.Error as e:
+            # Логируем ошибку, но не прерываем основное удаление
+            print(f"Warning: Error deleting linked records for {table}: {e}")
 
 
 class MongoToSQLiteConverter:

@@ -5,6 +5,7 @@ from bubot.core.Obj import Obj
 from bubot_helpers.Action import Action
 from bubot_helpers.ActionDecorator import async_action
 from bubot_helpers.ExtException import KeyNotFound, AccessDenied
+import os
 
 
 class DeviceApi:
@@ -70,25 +71,26 @@ class ObjApi(DeviceApi):
         return self.response.json_response(handler.data)
 
     @async_action
-    async def api_delete_many(self, view, *, _action=None, **kwargs):
+    async def api_delete_bulk(self, view, *, _action=None, **kwargs):
         handler, data = await self.prepare_json_request(view)
         await self.check_right(view, handler, 3)
         filter = data.get('Filter')
-        if not filter:
-            _items = data.get('items')
-            ids = []
-            for item in _items:
-                if isinstance(item, str):
-                    ids.append(item)
-                else:
-                    ids.append(item['_id'])
-            filter = {'_id': {'$in': ids}}
-        _action.add_stat(await self._before_delete_many(view, handler, filter))
-        result = _action.add_stat(await handler.delete_many(filter))
+        # if filter:
+        #     _items = filter.pop('Marked', [])
+        #     ids = []
+        #     for item in _items:
+        #         if isinstance(item, str):
+        #             ids.append(item)
+        #         else:
+        #             ids.append(item['_id'])
+        #     if ids:
+        #         filter = {'_id': {'$in': ids}}
+        _action.add_stat(await self._before_delete_bulk(view, handler, filter))
+        result = _action.add_stat(await handler.delete_bulk(filter))
         return self.response.json_response(result)
 
     @async_action
-    async def _before_delete_many(self, view, handler, filter, *, _action=None, **kwargs):
+    async def _before_delete_bulk(self, view, handler, filter, *, _action=None, **kwargs):
         pass
 
     @async_action
@@ -178,6 +180,62 @@ class ObjApi(DeviceApi):
                 handler = handler.init_subtype(subtype)
             handler.init()
         return handler
+
+    async def _handle_multipart_upload_files(self, view, loader):
+        results = []
+        reader = await view.request.multipart()
+
+        params = {}
+        files = []  # Список кортежей (filename, relative_path, content_bytes)
+
+        while True:
+            part = await reader.next()
+            if part is None:
+                break
+
+            if part.filename is None:
+                # Это параметр
+                param_name = part.name
+                param_value = await part.text()
+                params[param_name] = param_value
+
+            else:
+                # Это файл - читаем напрямую в память
+                filename = part.filename  # Полный путь с директориями
+                content_bytes = bytearray()
+
+                while True:
+                    chunk = await part.read_chunk()  # Читаем порциями
+                    if not chunk:
+                        break
+                    content_bytes.extend(chunk)
+
+                files.append((
+                    os.path.basename(filename),  # Имя файла
+                    os.path.dirname(filename) or '',  # Относительный путь
+                    bytes(content_bytes)  # Содержимое как bytes
+                ))
+
+        if not files:
+            return self.response.json_response({'error': 'No files uploaded'}, status=400)
+
+        # Получаем обработчик
+        handler = self._init_handler(view)
+
+        # Обрабатываем файлы
+        for filename, relative_path, content_bytes in files:
+            await loader(handler, params, filename, relative_path, content_bytes, results)
+
+        # Формируем ответ
+        successful = sum(1 for r in results if r['success'])
+
+        return self.response.json_response({
+            'status': 'complete',
+            'total_files': len(files),
+            'successful': successful,
+            'failed': len(files) - successful,
+            'results': results
+        })
 
     async def prepare_json_request(self, view, **kwargs):
         data = await view.loads_json_request_data(view)

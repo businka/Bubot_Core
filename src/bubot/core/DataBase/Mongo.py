@@ -121,8 +121,8 @@ class Mongo:
     async def delete_one(self, db, table, filter):
         return await self.client[db][table].delete_one(filter)
 
-    async def delete_many(self, db, table, filter):
-        return await self.client[db][table].delete_many(filter)
+    async def delete_bulk(self, db, table, filter):
+        return await self.client[db][table].delete_bulk(filter)
 
     async def count(self, db, table, **kwargs):
         return await self.client[db][table].count_documents(

@@ -34,6 +34,9 @@ class Obj:
         self.session = session
         self.debug = False
 
+    def init_other_buject(self, init_class, **kwargs):
+        return init_class(self.storage, session=self.session, app_name=self.app_name, **kwargs)
+
     @property
     def account_id(self):
         return self.session['account'] if self.session else None
@@ -173,6 +176,11 @@ class Obj:
 
     @async_action
     async def before_update(self, data=None, **kwargs):
+        # удаляем временные реквизиты
+        for key in list(data.keys()):
+            if key.startswith("_") and key != '_id':
+                del data[key]
+
         if self.keys_meta:
             keys = self.get_keys(data)
             if keys:
@@ -208,13 +216,21 @@ class Obj:
     async def delete_one(self, _id=None, *, filter=None, _action=None):  # todo удаление из починенных таблиц
         _id = self.obj_id if _id is None else _id
         filter = filter if filter else dict(_id=_id)
-        await self.storage.delete_one(self.db, self.obj_name, filter)
-        pass
+        result = await self.storage.delete_one(self.db, self.obj_name, filter)
+        return result
 
     @async_action
-    async def delete_many(self, filter, *, _action=None):
-        result = await self.storage.delete_many(self.db, self.obj_name, filter)
-        return result.raw_result
+    async def delete_bulk(self, filter, *, _action=None):
+        marked = filter.pop('Marked', None)
+        if marked:
+            ids = []
+            for elem in marked:
+                ids.append(elem['_id'])
+            _filter = {'_id': {'$in': ids}}
+        else:
+            _filter = filter
+        result = await self.storage.delete_bulk(self.db, self.obj_name, _filter)
+        return result
 
     @classmethod
     def get_form(cls, form_name):
