@@ -1,7 +1,8 @@
 {
-  "fields": {
-    "_id": { "mode": 1},
-    "title": { "mode": 1},
-    "account": { "mode": 1}
+  "projection": {
+    "_id": 1,
+    "title": 1,
+    "auth": 1,
+    "accounts": 1
   }
 }

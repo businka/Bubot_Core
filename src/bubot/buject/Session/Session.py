@@ -5,6 +5,7 @@ from aiohttp_session import get_session, new_session
 from bubot.core.Obj import Obj
 from bubot_helpers.ActionDecorator import async_action
 from bubot_helpers.ExtException import KeyNotFound
+from ..User.User import User
 
 
 class Session(Obj):
@@ -91,6 +92,10 @@ class Session(Obj):
             return self.data['user_']['_id']
         except (KeyError, TypeError):
             return None
+
+    async def get_user(self):
+        user = self.init_other_buject(User)
+        return await user.find_by_id(self.user_id, _form='CurrentUser')
 
     # @property
     # def app_name(self):
