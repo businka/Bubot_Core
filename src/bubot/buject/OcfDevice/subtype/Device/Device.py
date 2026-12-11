@@ -38,7 +38,8 @@ class Device(MainLoopMixin):
     @classmethod
     def find_first_config(cls, config_path, class_name):
         _list = os.listdir(config_path)
-        pattern = re.compile('{0}.+.json'.format(class_name))
+        _list = sorted(os.listdir(config_path))
+        pattern = re.compile(r'^{0}\..+\.json$'.format(re.escape(class_name)))
         for _file in _list:
             if os.path.isfile('{0}/{1}'.format(config_path, _file)):
                 if pattern.match(_file):
