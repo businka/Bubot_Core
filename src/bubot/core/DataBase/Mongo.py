@@ -4,7 +4,7 @@ from pymongo.errors import ServerSelectionTimeoutError, OperationFailure
 
 from bubot_helpers.ActionDecorator import async_action
 from bubot_helpers.ExtException import ExtException, ExtTimeoutError, KeyNotFound
-from bubot_helpers.Helper import get_tzinfo
+from bubot_helpers.Helper import get_tzinfo, Helper
 
 
 class Mongo:
@@ -80,11 +80,16 @@ class Mongo:
                 raw_data['$addToSet'] = add_to_set
             if push:
                 raw_data['$push'] = push
-            if filter:
-
+            if filter and not _id:
                 res = await self.client[db][table].update_many(
                     filter,
                     raw_data, upsert=create, **kwargs)
+            elif filter and _id:  # обновляем только если запись соответствует фильтру
+                _filter = Helper.update_dict({'_id': _id}, filter)
+                res = await self.client[db][table].update_one(
+                    _filter,
+                    raw_data, upsert=create, **kwargs)
+                a = 1
             else:
                 res = await self.client[db][table].update_one(
                     dict(_id=_id),

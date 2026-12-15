@@ -40,7 +40,7 @@ class DeviceCore:
         self.last_error = None
         self.last_error_count = None
 
-        self.log = None
+        self.log = self.get_logger()
         self._resource_changed = {}
         self._link = None
         self.loop = None
