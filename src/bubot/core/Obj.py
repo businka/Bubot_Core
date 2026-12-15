@@ -5,7 +5,7 @@ from uuid import uuid4
 from bubot.core.BubotHelper import BubotHelper
 from bubot.core.ObjForm import ObjForm
 from bubot_helpers.ActionDecorator import async_action
-from bubot_helpers.ExtException import KeyNotFound, ExtException
+from bubot_helpers.ExtException import KeyNotFound, ExtException, HandlerNotFoundError
 from bubot_helpers.Helper import Helper
 from bubot_helpers.Helper import get_tzinfo
 
@@ -34,6 +34,9 @@ class Obj:
         self.session = session
         self.debug = False
 
+    def init_other_buject(self, init_class, **kwargs):
+        return init_class(self.storage, session=self.session, app_name=self.app_name, **kwargs)
+
     @property
     def account_id(self):
         return self.session['account'] if self.session else None
@@ -44,7 +47,7 @@ class Obj:
 
     def init(self, **kwargs):
         self.data = dict(
-            title=''
+            # title=''
         )
 
     def init_by_data(self, data):
@@ -96,6 +99,9 @@ class Obj:
         if res:
             self.data = res
             return self.init_by_data(res)
+        detail = ''
+        for key in list(filter.keys())[:3]:
+            detail += f'{key}={filter[key]}'
         raise KeyNotFound(message=f'Object not found', detail=f'{self.obj_name}', dump=filter, action=_action)
 
     def get_link(self, *, properties=None, add_obj_type=False):
@@ -170,6 +176,11 @@ class Obj:
 
     @async_action
     async def before_update(self, data=None, **kwargs):
+        # удаляем временные реквизиты
+        for key in list(data.keys()):
+            if key.startswith("_") and key != '_id':
+                del data[key]
+
         if self.keys_meta:
             keys = self.get_keys(data)
             if keys:
@@ -205,13 +216,21 @@ class Obj:
     async def delete_one(self, _id=None, *, filter=None, _action=None):  # todo удаление из починенных таблиц
         _id = self.obj_id if _id is None else _id
         filter = filter if filter else dict(_id=_id)
-        await self.storage.delete_one(self.db, self.obj_name, filter)
-        pass
+        result = await self.storage.delete_one(self.db, self.obj_name, filter)
+        return result
 
     @async_action
-    async def delete_many(self, filter, *, _action=None):
-        result = await self.storage.delete_many(self.db, self.obj_name, filter)
-        return result.raw_result
+    async def delete_bulk(self, filter, *, _action=None):
+        marked = filter.pop('Marked', None)
+        if marked:
+            ids = []
+            for elem in marked:
+                ids.append(elem['_id'])
+            _filter = {'_id': {'$in': ids}}
+        else:
+            _filter = filter
+        result = await self.storage.delete_bulk(self.db, self.obj_name, _filter)
+        return result
 
     @classmethod
     def get_form(cls, form_name):
@@ -277,11 +296,12 @@ class Obj:
         current_class = self.__class__.__name__
         if current_class == _subtype:
             return self
+        # todo если класс есть но не импортится должно валитиься
         try:
             handler = BubotHelper.get_subtype_class(self.__class__.__name__, _subtype)
-        except:
+        except HandlerNotFoundError:
             return self
-        return handler(self.storage, session=self.session)
+        return handler(self.storage, session=self.session, app_name=self.app_name)
 
     @classmethod
     def get_dir(cls):
@@ -399,4 +419,3 @@ class Obj:
             if not_null:
                 keys.append(obj_key)
         return keys
-

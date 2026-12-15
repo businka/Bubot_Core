@@ -126,8 +126,8 @@ class Mongo:
     async def delete_one(self, db, table, filter):
         return await self.client[db][table].delete_one(filter)
 
-    async def delete_many(self, db, table, filter):
-        return await self.client[db][table].delete_many(filter)
+    async def delete_bulk(self, db, table, filter):
+        return await self.client[db][table].delete_bulk(filter)
 
     async def count(self, db, table, **kwargs):
         return await self.client[db][table].count_documents(
@@ -146,7 +146,7 @@ class Mongo:
         self.check_db_and_table(db, table, _action)
         self.set_timezone(db, table)
         if filter is not None:
-            full_text_search = filter.pop('_search', None)
+            full_text_search = filter.pop('Search', None)
             if full_text_search:
                 filter['$text'] = {'$search': full_text_search}
 

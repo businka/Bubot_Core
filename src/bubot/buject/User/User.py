@@ -1,6 +1,6 @@
 from bubot.core.Obj import Obj
 from bubot_helpers.ActionDecorator import async_action
-from bubot_helpers.ExtException import ExtException, AccessDenied, KeyNotFound, Unauthorized
+from bubot_helpers.ExtException import ExtException, AccessDenied, KeyNotFound, Unauthorized, NotAvailable
 from bubot_helpers.Helper import ArrayHelper
 
 
@@ -33,7 +33,7 @@ class User(Obj):
         user_id = session.get('user')
         try:
             _action.add_stat(await self.find_user_by_auth(data['type'], data['id']))
-            raise ExtException(message='Такой пользователь уже зарегистрирован')
+            raise NotAvailable(message='Такой пользователь уже зарегистрирован')
         except Unauthorized:
             pass
         if user_id:
@@ -43,20 +43,34 @@ class User(Obj):
             except KeyError:
                 session['user'] = None
         else:
-            self.data = {
-                'title': data.pop('title', data['id']),
-                'auth': [data]
-            }
+            title = data.pop('title', None)
+            if self.obj_id: # пользователь уже есть.
+                _action.add_stat(await self.push('auth', data))
+            else:
+                self.data['title'] = title
+                self.data['auth'] = [data]
             res = _action.add_stat(await self.update())
             return res
 
+    def auth_find(self, auth_type, auth_id=None):
+        filter = {'type': auth_type}
+        if auth_id:
+            filter['id'] = auth_id
+        i = ArrayHelper.find_one(self.data['auth'], filter)
+        if i < 0:
+            raise KeyNotFound(message=auth_type)
+        return self.data['auth'][i]
+
     @async_action
-    async def del_auth(self, auth_type, auth_id, *, _action=None, **kwargs):
+    async def del_auth(self, auth_type, auth_id=None, *, _action=None, **kwargs):
         try:
+            auth = {"type": auth_type}
+            if auth_id:
+                auth['id'] = auth_id
             res = _action.add_stat(await self.update(
                 {},
                 filter={"_id": self.obj_id},
-                pull={"auth": {"type": auth_type, "id": auth_id}}
+                pull={"auth": auth}
             ))
             return res
         except Unauthorized:
@@ -104,9 +118,9 @@ class User(Obj):
         i = ArrayHelper.find_one(user_data['auth'], {'type': _type, 'id': _id})
         if i < 0:
             raise Unauthorized()
-        auth = user_data.pop('auth')
+        # auth = user_data.pop('auth')
         self.init_by_data(user_data)
-        return auth[i]
+        return user_data['auth'][i]
 
     def get_default_account(self):
         accounts = self.data.get('accounts', [])
