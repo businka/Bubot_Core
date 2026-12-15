@@ -1,0 +1,17 @@
+# Все текстовые файлы — LF в репозитории
+* text=auto eol=lf
+
+
+# Бинарные — без изменений
+*.png binary
+*.jpg binary
+*.zip binary
+*.gif binary
+*.ttf binary
+*.eot binary
+*.woff binary
+*.woff2 binary
+*.ico binary
+
+*.cmd text eol=crlf
+*.bat text eol=crlf
